@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ServerGuard CS</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/style.css?v=4" />
+</head>
+<body>
+  <div id="toast" class="toast"></div>
+
+  <div class="app">
+    <div class="topbar">
+      <div class="brand"><span class="brand-dot"></span>ServerGuard CS</div>
+      <div id="topStats" class="stat-pill">Загрузка...</div>
+    </div>
+
+    <!-- ВКЛАДКА 1: КАТАЛОГ -->
+    <section id="viewCatalog">
+      <div class="search-row">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input id="searchInput" type="text" placeholder="Поиск по названию или IP..." />
+        </div>
+        <button class="btn btn-cyan rand-btn" onclick="openRandomServer()" title="Подобрать живой сервер">🎲</button>
+      </div>
+      <div id="tabChips" class="chips">
+        <button class="chip active" data-tab="all">🔥 Все</button>
+        <button class="chip" data-tab="top">🥇 ТОП</button>
+        <button class="chip" data-tab="boost">🚀 Буст</button>
+        <button class="chip" data-tab="vip">💎 VIP</button>
+      </div>
+      <div id="modChips" class="chips"></div>
+      <div id="catalogList"></div>
+    </section>
+
+    <!-- ВКЛАДКА 2: ИЗБРАННОЕ И РАДАРЫ -->
+    <section id="viewFavs" class="hidden">
+      <div class="subtabs">
+        <button id="favSubFav" class="subtab active" onclick="switchFavSub('fav')">⭐ Избранное</button>
+        <button id="favSubRad" class="subtab" onclick="switchFavSub('rad')">🔔 Мои радары</button>
+      </div>
+      <div id="favList"></div>
+      <div id="radarGlobalList" class="hidden"></div>
+    </section>
+
+    <!-- ВКЛАДКА 3: МОИ СЕРВЕРЫ -->
+    <section id="viewMy" class="hidden">
+      <div class="section-title" style="margin-bottom:12px;">
+        <span id="myServersTitle">Мои серверы</span>
+        <button class="btn btn-primary btn-sm" onclick="openAddServerModal()">➕ Добавить</button>
+      </div>
+      <div id="myList"></div>
+    </section>
+
+    <!-- ВКЛАДКА 4: ПРОФИЛЬ -->
+    <section id="viewProfile" class="hidden">
+      <div class="card">
+        <div class="section-title"><span>Профиль Telegram</span></div>
+        <div id="profileBody" style="font-size:14px; line-height:1.6;"></div>
+      </div>
+      <div class="card">
+        <div class="section-title"><span>Дополнительно в чате бота</span></div>
+        <p style="font-size:13px; color:var(--muted); margin:0 0 12px;">
+          ИИ-доктор крашей, сжатие FastDL (.bz2), трекер раскруток и оплата ТОП/VIP скоро переедут сюда на следующих этапах — пока они доступны в чате бота.
+        </p>
+        <button class="btn btn-primary" style="width:100%;" onclick="closeToBot()">Открыть чат бота</button>
+      </div>
+    </section>
+
+    <!-- ЭКРАН ДЕТАЛЕЙ СЕРВЕРА -->
+    <section id="viewDetail" class="hidden"></section>
+  </div>
+
+  <!-- МОДАЛКА: ДОБАВИТЬ СЕРВЕР -->
+  <div id="addServerModal" class="modal-bg" onclick="if(event.target===this) closeModal('addServerModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>➕ Добавить сервер CS 1.6</span>
+        <button class="btn btn-sm" onclick="closeModal('addServerModal')">✖</button>
+      </div>
+      <p class="modal-hint">Сервер сразу появится в каталоге и подключится к мониторингу 24/7.</p>
+      <div class="sub-label">Название сервера</div>
+      <input id="newSrvName" class="field" type="text" maxlength="40" placeholder="Например: Зона поражения [18+]" style="margin-bottom:10px;" />
+      <div class="sub-label">Адрес (IP:PORT)</div>
+      <input id="newSrvAddr" class="field" type="text" placeholder="46.174.54.125:27015" style="margin-bottom:14px;" />
+      <button id="addSrvSubmitBtn" class="btn btn-primary" style="width:100%;" onclick="submitAddServer()">Добавить сервер</button>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ПАРОЛИ RCON / FTP / MYSQL -->
+  <div id="secretsModal" class="modal-bg" onclick="if(event.target===this) closeModal('secretsModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>🔐 Доступы сервера (AES)</span>
+        <button class="btn btn-sm" onclick="closeModal('secretsModal')">✖</button>
+      </div>
+      <p class="modal-hint">Пароли шифруются (Fernet AES) и никогда не передаются обратно в интерфейс.</p>
+
+      <div class="subtabs subtabs-3" style="margin-bottom:12px;">
+        <button id="secTabRcon" class="subtab active" onclick="switchSecretTab('rcon')">RCON</button>
+        <button id="secTabFtp" class="subtab" onclick="switchSecretTab('ftp')">FTP</button>
+        <button id="secTabMysql" class="subtab" onclick="switchSecretTab('mysql')">MySQL</button>
+      </div>
+
+      <div id="secFormRcon">
+        <div class="sub-label">RCON-пароль</div>
+        <input id="secRconPass" class="field" type="password" placeholder="Введите rcon_password" style="margin-bottom:12px;" />
+        <button class="btn btn-primary" style="width:100%;" onclick="saveSecret('rcon')">Сохранить RCON</button>
+      </div>
+
+      <div id="secFormFtp" class="hidden">
+        <div class="grid-2" style="margin-bottom:8px;">
+          <input id="secFtpHost" class="field" type="text" placeholder="Host (IP / домен)" />
+          <input id="secFtpPort" class="field" type="number" value="21" placeholder="Порт (21)" />
+        </div>
+        <div class="grid-2" style="margin-bottom:8px;">
+          <input id="secFtpUser" class="field" type="text" placeholder="Логин FTP" />
+          <input id="secFtpPass" class="field" type="password" placeholder="Пароль FTP" />
+        </div>
+        <input id="secFtpRoot" class="field" type="text" value="/cstrike" placeholder="Корневая папка (/cstrike)" style="margin-bottom:12px;" />
+        <button class="btn btn-primary" style="width:100%;" onclick="saveSecret('ftp')">Сохранить FTP</button>
+      </div>
+
+      <div id="secFormMysql" class="hidden">
+        <div class="grid-2" style="margin-bottom:8px;">
+          <input id="secMysqlHost" class="field" type="text" placeholder="Host MySQL" />
+          <input id="secMysqlPort" class="field" type="number" value="3306" placeholder="Порт (3306)" />
+        </div>
+        <div class="grid-2" style="margin-bottom:8px;">
+          <input id="secMysqlUser" class="field" type="text" placeholder="Пользователь БД" />
+          <input id="secMysqlPass" class="field" type="password" placeholder="Пароль БД" />
+        </div>
+        <input id="secMysqlDb" class="field" type="text" placeholder="Имя базы данных" style="margin-bottom:12px;" />
+        <button class="btn btn-primary" style="width:100%;" onclick="saveSecret('mysql')">Сохранить MySQL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: СМЕНА КАРТЫ -->
+  <div id="mapModal" class="modal-bg" onclick="if(event.target===this) closeModal('mapModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>🗺 Выберите карту (changelevel)</span>
+        <button class="btn btn-sm" onclick="closeModal('mapModal')">✖</button>
+      </div>
+      <div id="mapModalGrid" class="grid-2" style="margin-bottom:10px;"></div>
+      <div class="input-row">
+        <input id="customMapInput" class="field" type="text" placeholder="Своя карта (напр. de_dust2_2x2)" />
+        <button class="btn btn-primary" onclick="sendCustomMap()">Сменить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: РАДАР -->
+  <div id="radarModal" class="modal-bg" onclick="if(event.target===this) closeModal('radarModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>🔔 Радар онлайна и карты</span>
+        <button class="btn btn-sm" onclick="closeModal('radarModal')">✖</button>
+      </div>
+      <p class="modal-hint">Бот пришлёт уведомление с готовым <code>connect</code>, как только условие сработает.</p>
+      <div class="sub-label">По онлайну</div>
+      <div class="grid-3" style="margin-bottom:12px;">
+        <button class="btn btn-tac" onclick="addRadar('players', '8')">👥 8+ чел.</button>
+        <button class="btn btn-tac" onclick="addRadar('players', '12')">👥 12+ чел.</button>
+        <button class="btn btn-tac" onclick="addRadar('players', '16')">👥 16+ чел.</button>
+      </div>
+      <div class="sub-label">По карте</div>
+      <div class="grid-2" style="margin-bottom:8px;">
+        <button class="btn btn-tac" onclick="addRadar('map', 'de_dust2')">🗺 de_dust2</button>
+        <button class="btn btn-tac" onclick="addRadar('map', 'de_inferno')">🗺 de_inferno</button>
+      </div>
+      <div class="input-row" style="margin-bottom:14px;">
+        <input id="radarCustomMap" class="field" type="text" placeholder="Своя карта (напр. de_mirage)" />
+        <button class="btn btn-cyan" onclick="addCustomRadarMap()">Ставить</button>
+      </div>
+      <div class="sub-label">Активные радары на этом сервере</div>
+      <div id="serverRadarsBox"></div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ЗАЯВКА АДМИНУ -->
+  <div id="ticketModal" class="modal-bg" onclick="if(event.target===this) closeModal('ticketModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>✉️ Написать админу сервера</span>
+        <button class="btn btn-sm" onclick="closeModal('ticketModal')">✖</button>
+      </div>
+      <p class="modal-hint">Заявка уйдёт владельцу и помощникам. Ответ придёт в чат с ботом.</p>
+      <div id="ticketTopics" class="grid-2" style="margin-bottom:10px;">
+        <button class="btn btn-topic active" data-topic="unban" onclick="selectTopic(this)">🔓 Разбан</button>
+        <button class="btn btn-topic" data-topic="rep" onclick="selectTopic(this)">🚨 Жалоба</button>
+        <button class="btn btn-topic" data-topic="adm" onclick="selectTopic(this)">🛡 В админы</button>
+        <button class="btn btn-topic" data-topic="prize" onclick="selectTopic(this)">🎁 Приз VIP</button>
+      </div>
+      <textarea id="ticketText" class="field textarea" rows="4" placeholder="Укажите ваш ник / SteamID и подробно опишите ситуацию..."></textarea>
+      <button id="ticketSendBtn" class="btn btn-primary" style="width:100%; margin-top:10px;" onclick="submitTicket()">Отправить обращение</button>
+    </div>
+  </div>
+
+  <nav class="bottom-nav">
+    <button class="nav-item active" data-view="catalog" onclick="switchNav('catalog')">
+      <span class="ico">🎯</span><span>Каталог</span>
+    </button>
+    <button class="nav-item" data-view="favs" onclick="switchNav('favs')">
+      <span class="ico">⭐</span><span>Избранное</span>
+    </button>
+    <button class="nav-item" data-view="my" onclick="switchNav('my')">
+      <span class="ico">🖥</span><span>Серверы</span>
+    </button>
+    <button class="nav-item" data-view="profile" onclick="switchNav('profile')">
+      <span class="ico">👤</span><span>Профиль</span>
+    </button>
+  </nav>
+
+  <script src="/static/app.js?v=4"></script>
+</body>
+</html>
