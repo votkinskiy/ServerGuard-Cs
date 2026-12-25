@@ -1,0 +1,293 @@
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qsl
+
+import aiosqlite
+from aiohttp import web
+
+from config import config
+from database import Database, MonitoringDB, send_hl1_rcon
+
+logger = logging.getLogger("cs_pilot.webapp")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+WEBAPP_DIR = os.path.join(BASE_DIR, "webapp")
+
+
+def verify_tg_init_data(init_data: str, bot_token: str) -> Optional[Dict[str, Any]]:
+    """Проверяет подпись Telegram Mini App (HMAC-SHA256) и возвращает dict пользователя."""
+    if not init_data or not bot_token:
+        return None
+    try:
+        parsed = dict(parse_qsl(init_data, keep_blank_values=True))
+        received_hash = parsed.pop("hash", None)
+        if not received_hash:
+            return None
+        data_check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+        secret_key = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
+        expected_hash = hmac.new(secret_key, data_check.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_hash, received_hash):
+            return None
+        user_raw = parsed.get("user")
+        return json.loads(user_raw) if user_raw else None
+    except Exception as e:
+        logger.warning("Ошибка проверки initData: %s", e)
+        return None
+
+
+async def _get_online_chart_24h(db_path: str, server_id: int, points: int = 12) -> Dict[str, Any]:
+    """Собирает 12 точек среднего онлайна за последние 24 часа для графика Chart.js."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    start = now - timedelta(hours=24)
+    conn = await aiosqlite.connect(db_path, timeout=15.0)
+    conn.row_factory = aiosqlite.Row
+    try:
+        rows = await (await conn.execute(
+            "SELECT players, created_at FROM online_history WHERE server_id = ? AND created_at >= ? ORDER BY created_at ASC",
+            (server_id, start.isoformat()),
+        )).fetchall()
+    finally:
+        await conn.close()
+
+    slot_sec = 86400.0 / points
+    sums, cnts = [0.0] * points, [0] * points
+    for r in rows:
+        try:
+            dt = datetime.fromisoformat(r["created_at"])
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        except Exception:
+            continue
+        idx = max(0, min(points - 1, int((dt - start).total_seconds() / slot_sec)))
+        sums[idx] += float(r["players"])
+        cnts[idx] += 1
+
+    tz_shift = timedelta(hours=config.QUIET_TZ_OFFSET_HOURS)
+    labels: List[str] = []
+    values: List[float] = []
+    for i in range(points):
+        slot_dt = start + timedelta(seconds=slot_sec * (i + 1)) + tz_shift
+        labels.append(slot_dt.strftime("%H:%M"))
+        values.append(round(sums[i] / cnts[i], 1) if cnts[i] else 0.0)
+    return {"labels": labels, "values": values}
+
+
+def create_webapp(db: Database, mon_db: MonitoringDB) -> web.Application:
+    app = web.Application()
+
+    def _get_user(request: web.Request) -> Optional[Dict[str, Any]]:
+        init_data = request.headers.get("X-Telegram-Init-Data", "")
+        return verify_tg_init_data(init_data, config.BOT_TOKEN)
+
+    async def _get_role(sid: int, uid: int) -> str:
+        if not uid:
+            return ""
+        srv = await db.get_server(sid)
+        if not srv:
+            return ""
+        if int(srv["owner_id"]) == uid:
+            return "owner"
+        if await db.is_server_helper(sid, uid):
+            return "helper"
+        return ""
+
+    # --- Главная страница Mini App ---
+    async def handle_index(request: web.Request) -> web.StreamResponse:
+        index_path = os.path.join(WEBAPP_DIR, "index.html")
+        if not os.path.exists(index_path):
+            return web.Response(text="webapp/index.html не найден", status=404)
+        return web.FileResponse(index_path)
+
+    # --- Проверка работоспособности (healthcheck для хостинга) ---
+    async def handle_health(request: web.Request) -> web.Response:
+        return web.json_response({"ok": True})
+
+    # --- Каталог серверов ---
+    async def handle_catalog(request: web.Request) -> web.Response:
+        user = _get_user(request)
+        uid = int(user["id"]) if user else 0
+        tab = request.query.get("tab", "all")
+        mod = request.query.get("mod", "")
+        search = request.query.get("search", "")
+        page = int(request.query.get("page", "1")) if request.query.get("page", "1").isdigit() else 1
+
+        data = await mon_db.get_catalog_page(tab, mod, search, page, page_size=20)
+        stats = await mon_db.get_monitoring_stats()
+        fav_ids = {int(s["id"]) for s in await db.get_user_favorites(uid)} if uid else set()
+
+        for item in data["items"]:
+            item["is_favorite"] = int(item["id"]) in fav_ids
+
+        return web.json_response({
+            "ok": True,
+            "items": data["items"],
+            "page": data["page"],
+            "total_pages": data["total_pages"],
+            "total": data["total"],
+            "stats": {
+                "public_cnt": stats["public_cnt"],
+                "top_cnt": stats["top_cnt"],
+                "top_max": config.MON_TOP_MAX_SLOTS,
+                "boost_cnt": stats["boost_cnt"],
+                "boost_max": config.MON_BOOST_MAX_SLOTS,
+            },
+            "mods": list(config.MON_MODS),
+            "user": {"id": uid, "name": user.get("first_name", "")} if user else None,
+        })
+
+    # --- Мои серверы (владелец + помощник) ---
+    async def handle_my_servers(request: web.Request) -> web.Response:
+        user = _get_user(request)
+        if not user:
+            return web.json_response({"ok": False, "error": "Нужна авторизация в Telegram"}, status=401)
+        uid = int(user["id"])
+        owned = await db.get_user_servers(uid)
+        helped = await db.get_helper_servers(uid)
+
+        result = []
+        for s in owned:
+            result.append({
+                "id": s["id"], "name": s["name"], "ip": s["ip"], "port": s["port"],
+                "is_online": bool(s["is_online"]), "last_players": s["last_players"],
+                "last_max_players": s["last_max_players"], "last_map": s["last_map"] or "—",
+                "role": "owner", "has_rcon": bool(s.get("rcon_password")),
+                "autopilot_enabled": bool(int(s.get("autopilot_enabled") or 0)),
+            })
+        for s in helped:
+            result.append({
+                "id": s["id"], "name": s["name"], "ip": s["ip"], "port": s["port"],
+                "is_online": bool(s["is_online"]), "last_players": s["last_players"],
+                "last_max_players": s["last_max_players"], "last_map": s["last_map"] or "—",
+                "role": "helper", "has_rcon": bool(s.get("rcon_password")),
+                "autopilot_enabled": bool(int(s.get("autopilot_enabled") or 0)),
+            })
+        return web.json_response({"ok": True, "servers": result})
+
+    # --- Карточка сервера + график 24ч + аналитика карт ---
+    async def handle_server_detail(request: web.Request) -> web.Response:
+        sid_raw = request.match_info.get("id", "")
+        if not sid_raw.isdigit():
+            return web.json_response({"ok": False, "error": "Неверный ID"}, status=400)
+        sid = int(sid_raw)
+        user = _get_user(request)
+        uid = int(user["id"]) if user else 0
+
+        pub = await mon_db.get_public_server(sid)
+        srv = await db.get_server(sid)
+        if not pub or not srv:
+            return web.json_response({"ok": False, "error": "Сервер не найден"}, status=404)
+
+        role = await _get_role(sid, uid)
+        is_admin = uid in config.ADMIN_IDS
+        if not role and not is_admin and (not pub["is_public"] or pub["is_banned"]):
+            return web.json_response({"ok": False, "error": "Сервер скрыт"}, status=403)
+
+        st24 = await db.get_online_stats_24h(sid)
+        chart = await _get_online_chart_24h(config.DB_PATH, sid, points=12)
+        analytics = await db.get_map_analytics(sid, days=7)
+        is_fav = await db.is_favorite(uid, sid) if uid else False
+        prods = await db.get_server_products(sid)
+
+        return web.json_response({
+            "ok": True,
+            "server": pub,
+            "role": role or "player",
+            "is_favorite": is_fav,
+            "has_rcon": bool(srv.get("rcon_password")),
+            "autopilot_enabled": bool(int(srv.get("autopilot_enabled") or 0)),
+            "autopilot_map": srv.get("autopilot_map") or "de_dust2",
+            "stats_24h": {
+                "avg": round(st24["avg_players"], 1),
+                "peak": st24["peak_players"],
+            },
+            "chart": chart,
+            "analytics": {
+                "killers": analytics["killers"][:4],
+                "boosters": analytics["boosters"][:4],
+            },
+            "quick_maps": list(config.RCON_QUICK_MAPS),
+            "vip_products": [
+                {"id": p["id"], "title": p["title"], "days": p["days"], "price_stars": p["price_stars"]}
+                for p in prods
+            ],
+        })
+
+    # --- Голосование ---
+    async def handle_vote(request: web.Request) -> web.Response:
+        user = _get_user(request)
+        if not user:
+            return web.json_response({"ok": False, "error": "Откройте приложение из Telegram"}, status=401)
+        sid = int(request.match_info["id"])
+        ok, msg, total = await mon_db.cast_vote(sid, int(user["id"]))
+        return web.json_response({"ok": ok, "message": msg, "votes_total": total})
+
+    # --- Избранное ---
+    async def handle_favorite(request: web.Request) -> web.Response:
+        user = _get_user(request)
+        if not user:
+            return web.json_response({"ok": False, "error": "Откройте приложение из Telegram"}, status=401)
+        sid = int(request.match_info["id"])
+        added = await db.toggle_favorite(int(user["id"]), sid)
+        return web.json_response({"ok": True, "is_favorite": added})
+
+    # --- Быстрый RCON и Автопилот (только owner / helper) ---
+    async def handle_rcon(request: web.Request) -> web.Response:
+        user = _get_user(request)
+        if not user:
+            return web.json_response({"ok": False, "error": "Нет авторизации"}, status=401)
+        uid = int(user["id"])
+        sid = int(request.match_info["id"])
+        role = await _get_role(sid, uid)
+        if role not in {"owner", "helper"}:
+            return web.json_response({"ok": False, "error": "Недостаточно прав"}, status=403)
+
+        srv = await db.get_server(sid)
+        body = await request.json()
+        action = body.get("action", "")
+
+        if action == "toggle_autopilot":
+            if role != "owner":
+                return web.json_response({"ok": False, "error": "Только для владельца"}, status=403)
+            nv = 0 if int(srv.get("autopilot_enabled") or 0) else 1
+            await db.update_server_field(sid, autopilot_enabled=nv)
+            return web.json_response({"ok": True, "autopilot_enabled": bool(nv), "message": "Автопилот включён" if nv else "Автопилот выключен"})
+
+        if not srv.get("rcon_password"):
+            return web.json_response({"ok": False, "error": "RCON-пароль не задан в боте"}, status=400)
+
+        if action == "restart":
+            ok, out = await send_hl1_rcon(srv["ip"], srv["port"], srv["rcon_password"], "sv_restart 1")
+            return web.json_response({"ok": ok, "message": "Рестарт раунда выполнен" if ok else out})
+
+        if action == "changelevel":
+            raw_map = str(body.get("map", "")).strip().lower()
+            clean_map = re.sub(r"[^a-z0-9_\-]", "", raw_map)[:32]
+            if not clean_map:
+                return web.json_response({"ok": False, "error": "Некорректное название карты"}, status=400)
+            ok, out = await send_hl1_rcon(srv["ip"], srv["port"], srv["rcon_password"], f"changelevel {clean_map}")
+            low = (out or "").lower()
+            if ok and any(e in low for e in ("failed", "not found", "no such map", "invalid")):
+                return web.json_response({"ok": False, "message": f"Карта {clean_map} не найдена на сервере"})
+            return web.json_response({"ok": ok, "message": f"Карта переключена на {clean_map}" if ok else out})
+
+        return web.json_response({"ok": False, "error": "Неизвестное действие"}, status=400)
+
+    app.router.add_get("/", handle_index)
+    app.router.add_get("/health", handle_health)
+    app.router.add_get("/api/catalog", handle_catalog)
+    app.router.add_get("/api/my-servers", handle_my_servers)
+    app.router.add_get("/api/server/{id}", handle_server_detail)
+    app.router.add_post("/api/server/{id}/vote", handle_vote)
+    app.router.add_post("/api/server/{id}/favorite", handle_favorite)
+    app.router.add_post("/api/server/{id}/rcon", handle_rcon)
+
+    if os.path.isdir(WEBAPP_DIR):
+        app.router.add_static("/static/", WEBAPP_DIR)
+
+    return app
