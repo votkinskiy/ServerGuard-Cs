@@ -1,0 +1,444 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ServerGuard CS</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/style.css?v=8" />
+</head>
+<body>
+  <div id="toast" class="toast"></div>
+
+  <div class="app">
+    <div class="topbar">
+      <div class="brand"><span class="brand-dot"></span>ServerGuard CS</div>
+      <div id="topStats" class="stat-pill">Загрузка...</div>
+    </div>
+
+    <!-- ВКЛАДКА 1: КАТАЛОГ -->
+    <section id="viewCatalog">
+      <div class="search-row">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input id="searchInput" type="text" placeholder="Поиск по названию или IP..." />
+        </div>
+        <button class="btn btn-cyan rand-btn" onclick="openRandomServer()" title="Подобрать живой сервер">🎲</button>
+      </div>
+      <div id="tabChips" class="chips">
+        <button class="chip active" data-tab="all">🔥 Все</button>
+        <button class="chip" data-tab="top">🥇 ТОП</button>
+        <button class="chip" data-tab="boost">🚀 Буст</button>
+        <button class="chip" data-tab="vip">💎 VIP</button>
+      </div>
+      <div id="modChips" class="chips"></div>
+      <div id="catalogList"></div>
+    </section>
+
+    <!-- ВКЛАДКА 2: ИЗБРАННОЕ И РАДАРЫ -->
+    <section id="viewFavs" class="hidden">
+      <div class="subtabs">
+        <button id="favSubFav" class="subtab active" onclick="switchFavSub('fav')">⭐ Избранное</button>
+        <button id="favSubRad" class="subtab" onclick="switchFavSub('rad')">🔔 Мои радары</button>
+      </div>
+      <div id="favList"></div>
+      <div id="radarGlobalList" class="hidden"></div>
+    </section>
+
+    <!-- ВКЛАДКА 3: МОИ СЕРВЕРЫ -->
+    <section id="viewMy" class="hidden">
+      <div class="section-title" style="margin-bottom:12px;">
+        <span id="myServersTitle">Мои серверы</span>
+        <button class="btn btn-primary btn-sm" onclick="openAddServerModal()">➕ Добавить</button>
+      </div>
+      <div id="myList"></div>
+    </section>
+
+    <!-- ВКЛАДКА 4: УТИЛИТЫ -->
+    <section id="viewTools" class="hidden">
+      <div class="section-title"><span>🛠 Утилиты CS 1.6 (бесплатно)</span></div>
+      <div id="toolSwitcher" class="grid-2" style="margin-bottom:12px;">
+        <button class="btn btn-topic active" data-tool="crash" onclick="switchTool('crash')">🩺 Краш / .sma</button>
+        <button class="btn btn-topic" data-tool="fastdl" onclick="switchTool('fastdl')">⚡ Сжать FastDL</button>
+        <button class="btn btn-topic" data-tool="check" onclick="switchTool('check')">🔍 Чекер IP</button>
+        <button class="btn btn-topic" data-tool="uini" onclick="switchTool('uini')">🧾 users.ini</button>
+      </div>
+
+      <div id="toolPanelCrash" class="card">
+        <div class="section-title"><span>🩺 ИИ-разбор крашей и .sma</span></div>
+        <p class="modal-hint">Выберите файл <code>error_*.log</code> / <code>.sma</code> (до 5 МБ) или вставьте текст ошибки ниже.</p>
+        <div class="sub-label">Файл лога или плагина (необязательно)</div>
+        <input id="crashFileInput" class="field" type="file" accept=".log,.txt,.sma,.inc" style="margin-bottom:10px;" />
+        <div class="sub-label">Или текст ошибки</div>
+        <textarea id="crashTextInput" class="field textarea" rows="4" placeholder="Вставьте строки из error_*.log или код ошибки..."></textarea>
+        <button id="crashSubmitBtn" class="btn btn-primary" style="width:100%; margin-top:10px;" onclick="runToolCrash()">🔎 Проанализировать (ИИ)</button>
+        <div id="crashResultBox" class="hidden" style="margin-top:12px;"></div>
+      </div>
+
+      <div id="toolPanelFastdl" class="card hidden">
+        <div class="section-title">
+          <span>⚡ Сжатие для FastDL (.bz2)</span>
+          <span class="badge b-vip">До <span id="fastdlLimitMb">15</span> МБ</span>
+        </div>
+        <p class="modal-hint">
+          Поддерживаются <code>.mdl</code>, <code>.wav</code>, <code>.mp3</code>, <code>.bsp</code>, <code>.spr</code>, <code>.wad</code> и <code>.zip</code>.
+          Звуки перекодируются, модели проверятся, а готовый <code>.bz2</code> сразу прилетит в чат от бота.
+        </p>
+        <div class="sub-label">Выберите файл</div>
+        <input id="fastdlFileInput" class="field" type="file" style="margin-bottom:12px;" />
+        <button id="fastdlSubmitBtn" class="btn btn-primary" style="width:100%;" onclick="runToolFastdl()">⚡ Сжать и отправить в чат</button>
+        <div id="fastdlResultBox" class="hidden" style="margin-top:12px;"></div>
+      </div>
+
+      <div id="toolPanelCheck" class="card hidden">
+        <div class="section-title"><span>🔍 Проверка любого сервера CS 1.6</span></div>
+        <p class="modal-hint">Покажет карту, живой онлайн и список игроков без добавления сервера в базу.</p>
+        <div class="input-row">
+          <input id="checkIpInput" class="field" type="text" placeholder="46.174.54.125:27015" />
+          <button id="checkIpSubmitBtn" class="btn btn-primary" onclick="runToolCheckIp()">Проверить</button>
+        </div>
+        <div id="checkIpResultBox" class="hidden" style="margin-top:12px;"></div>
+      </div>
+
+      <div id="toolPanelUini" class="card hidden">
+        <div class="section-title"><span>🧾 Конструктор строки users.ini</span></div>
+        <p class="modal-hint">Сгенерирует готовую строку прав AMXX и команду пароля <code>setinfo _pw</code> для игрока.</p>
+        <div class="sub-label">Набор прав</div>
+        <select id="uiniPresetSelect" class="field" style="margin-bottom:10px;"></select>
+        <div class="sub-label">SteamID или Ник игрока</div>
+        <input id="uiniAuthInput" class="field" type="text" maxlength="36" placeholder="STEAM_0:1:123456 или PlayerNick" style="margin-bottom:12px;" />
+        <button id="uiniSubmitBtn" class="btn btn-primary" style="width:100%;" onclick="runToolUsersIni()">🧾 Собрать строку</button>
+        <div id="uiniResultBox" class="hidden" style="margin-top:12px;"></div>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА 5: ПРОФИЛЬ, УВЕДОМЛЕНИЯ И PRO -->
+    <section id="viewProfile" class="hidden">
+      <div class="card">
+        <div class="section-title"><span>👤 Профиль Telegram</span></div>
+        <div id="profileBody" style="font-size:14px; line-height:1.6;"></div>
+      </div>
+      <div id="profileAdminCard" class="card is-top hidden">
+        <div class="section-title"><span>🛠 Администрирование бота</span></div>
+        <button class="btn btn-primary" style="width:100%;" onclick="openAdminPanel()">Открыть админ-панель</button>
+      </div>
+      <div id="profileSettingsCard" class="card hidden">
+        <div class="section-title"><span>🔔 Уведомления бота</span></div>
+        <div id="profileSettingsBox"></div>
+      </div>
+      <div id="profileProCard" class="card hidden">
+        <div class="section-title">
+          <span>⚡ Тариф PRO</span>
+          <span id="proStatusBadge" class="badge b-std">Free</span>
+        </div>
+        <div id="profileProBox"></div>
+      </div>
+    </section>
+
+    <!-- ЭКРАН АДМИН-ПАНЕЛИ БОТА (ЭТАП 7) -->
+    <section id="viewAdmin" class="hidden"></section>
+
+    <!-- ЭКРАН ДЕТАЛЕЙ СЕРВЕРА -->
+    <section id="viewDetail" class="hidden"></section>
+  </div>
+
+  <!-- МОДАЛКА: ДЕЙСТВИЯ С ИГРОКОМ (КИК / БАН) -->
+  <div id="playerActionModal" class="modal-bg" onclick="if(event.target===this) closeModal('playerActionModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>⚡ Модерация игрока</span>
+        <button class="btn btn-sm" onclick="closeModal('playerActionModal')">✖</button>
+      </div>
+      <div id="playerActionName" style="font-size:15px; font-weight:800; margin-bottom:12px; color:var(--cyan);"></div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <button class="btn btn-tac" onclick="execPlayerAction('kick')">👢 Кикнуть с сервера</button>
+        <button class="btn btn-danger" onclick="execPlayerAction('ban1d')">🔨 Бан на 24 часа</button>
+        <button class="btn btn-danger" onclick="execPlayerAction('banperm')">⛔ Бан навсегда (Permaban)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ОТВЕТ НА ЗАЯВКУ ИГРОКА -->
+  <div id="ticketReplyModal" class="modal-bg" onclick="if(event.target===this) closeModal('ticketReplyModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span id="ticketReplyTitle">💬 Ответ по заявке</span>
+        <button class="btn btn-sm" onclick="closeModal('ticketReplyModal')">✖</button>
+      </div>
+      <p class="modal-hint">Ответ придёт игроку в Telegram от имени бота, а заявка автоматически закроется.</p>
+      <textarea id="ticketReplyInput" class="field textarea" rows="4" placeholder="Введите ответ игроку..."></textarea>
+      <button id="ticketReplyBtn" class="btn btn-primary" style="width:100%; margin-top:10px;" onclick="submitTicketReply()">Отправить ответ</button>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ПРОДВИЖЕНИЕ СЕРВЕРА (ТОП / БУСТ / VIP) -->
+  <div id="promoModal" class="modal-bg" onclick="if(event.target===this) closeModal('promoModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>🚀 Продвижение сервера</span>
+        <button class="btn btn-sm" onclick="closeModal('promoModal')">✖</button>
+      </div>
+      <div id="promoStatusBox" style="margin-bottom:12px;"></div>
+      <div id="promoPackList"></div>
+
+      <div id="promoPayStep" class="hidden" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border);">
+        <div class="sub-label" id="promoSelectedTitle">Способ оплаты</div>
+        <div id="promoPayButtons" style="display:flex; flex-direction:column; gap:8px;"></div>
+
+        <div id="promoSbpBox" class="hidden" style="margin-top:12px;">
+          <div id="promoSbpInfo" class="card" style="padding:10px; margin-bottom:10px; font-size:12px; line-height:1.5;"></div>
+          <div class="sub-label">Прикрепите скриншот чека или PDF</div>
+          <input id="promoSbpFile" class="field" type="file" accept="image/*,.pdf" style="margin-bottom:10px;" />
+          <button id="promoSbpBtn" class="btn btn-primary" style="width:100%;" onclick="submitPromoSbp()">📤 Отправить чек на проверку</button>
+        </div>
+
+        <div id="promoCryptoBox" class="hidden" style="margin-top:12px;">
+          <div class="grid-2">
+            <button id="promoCryptoOpenBtn" class="btn btn-cyan" onclick="openPromoCryptoLink()">🪙 Оплатить</button>
+            <button id="promoCryptoCheckBtn" class="btn btn-primary" onclick="checkPromoCrypto()">🔄 Проверить</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ПОКУПКА VIP ИГРОКОМ -->
+  <div id="vipBuyModal" class="modal-bg" onclick="if(event.target===this) closeModal('vipBuyModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>💎 Покупка привилегии</span>
+        <button class="btn btn-sm" onclick="closeModal('vipBuyModal')">✖</button>
+      </div>
+      <div id="vipBuyTitle" style="font-size:14px; font-weight:800; margin-bottom:8px; color:var(--cyan);"></div>
+      <p class="modal-hint">После оплаты через Telegram Stars привилегия автоматически выдастся на сервере.</p>
+      <div class="sub-label">SteamID или Ник в игре</div>
+      <input id="vipBuyAuth" class="field" type="text" maxlength="32" placeholder="STEAM_0:1:123456 или Nick" oninput="onVipAuthInput()" style="margin-bottom:10px;" />
+      <div id="vipBuyPassWrap" style="margin-bottom:12px;">
+        <div class="sub-label">Пароль (для входа: setinfo _pw ПАРОЛЬ)</div>
+        <input id="vipBuyPass" class="field" type="text" maxlength="16" placeholder="Придумайте пароль" />
+      </div>
+      <button id="vipBuySubmitBtn" class="btn btn-primary" style="width:100%;" onclick="submitVipBuy()">⭐ Оплатить в Telegram Stars</button>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ДОБАВИТЬ ТАРИФ VIP (ВЛАДЕЛЕЦ) -->
+  <div id="vipAddModal" class="modal-bg" onclick="if(event.target===this) closeModal('vipAddModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>💎 Новый тариф VIP</span>
+        <button class="btn btn-sm" onclick="closeModal('vipAddModal')">✖</button>
+      </div>
+      <p class="modal-hint">Привилегия будет выдаваться автоматически через MySQL или FTP (users.ini).</p>
+      <div class="sub-label">Название тарифа</div>
+      <input id="vipAddTitle" class="field" type="text" maxlength="40" placeholder="Например: VIP Gold" style="margin-bottom:10px;" />
+      <div class="grid-3" style="margin-bottom:14px;">
+        <div>
+          <div class="sub-label">Флаги AMXX</div>
+          <input id="vipAddFlags" class="field" type="text" maxlength="20" value="t" placeholder="t" />
+        </div>
+        <div>
+          <div class="sub-label">Дней</div>
+          <input id="vipAddDays" class="field" type="number" min="1" max="365" value="30" />
+        </div>
+        <div>
+          <div class="sub-label">Цена (⭐)</div>
+          <input id="vipAddStars" class="field" type="number" min="1" value="100" />
+        </div>
+      </div>
+      <button id="vipAddSubmitBtn" class="btn btn-primary" style="width:100%;" onclick="submitVipProductAdd()">Добавить привилегию</button>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ДОБАВИТЬ СЕРВЕР -->
+  <div id="addServerModal" class="modal-bg" onclick="if(event.target===this) closeModal('addServerModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>➕ Добавить сервер CS 1.6</span>
+        <button class="btn btn-sm" onclick="closeModal('addServerModal')">✖</button>
+      </div>
+      <p class="modal-hint">Сервер сразу появится в каталоге и подключится к мониторингу 24/7.</p>
+      <div class="sub-label">Название сервера</div>
+      <input id="newSrvName" class="field" type="text" maxlength="40" placeholder="Например: Зона поражения [18+]" style="margin-bottom:10px;" />
+      <div class="sub-label">Адрес (IP:PORT)</div>
+      <input id="newSrvAddr" class="field" type="text" placeholder="46.174.54.125:27015" style="margin-bottom:14px;" />
+      <button id="addSrvSubmitBtn" class="btn btn-primary" style="width:100%;" onclick="submitAddServer()">Добавить сервер</button>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ЗАПИСАТЬ РАСКРУТКУ -->
+  <div id="boostModal" class="modal-bg" onclick="if(event.target===this) closeModal('boostModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>📊 Записать раскрутку</span>
+        <button class="btn btn-sm" onclick="closeModal('boostModal')">✖</button>
+      </div>
+      <p class="modal-hint">Бот зафиксирует текущий онлайн, отследит пик за время буста и посчитает цену за каждого пришедшего игрока.</p>
+      <div class="sub-label">Сервис и услуга</div>
+      <input id="boostServiceInput" class="field" type="text" maxlength="50" placeholder="Например: Top-MS VIP" style="margin-bottom:10px;" />
+      <div class="grid-2" style="margin-bottom:14px;">
+        <div>
+          <div class="sub-label">Стоимость (₽)</div>
+          <input id="boostCostInput" class="field" type="number" min="0" step="10" placeholder="500" />
+        </div>
+        <div>
+          <div class="sub-label">Срок (часов)</div>
+          <input id="boostHoursInput" class="field" type="number" min="1" max="720" value="24" placeholder="24" />
+        </div>
+      </div>
+      <button id="boostSubmitBtn" class="btn btn-primary" style="width:100%;" onclick="submitBoost()">Сохранить раскрутку</button>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ЗАПУСТИТЬ РОЗЫГРЫШ VIP -->
+  <div id="giveawayModal" class="modal-bg" onclick="if(event.target===this) closeModal('giveawayModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>🎁 Запустить розыгрыш VIP</span>
+        <button class="btn btn-sm" onclick="closeModal('giveawayModal')">✖</button>
+      </div>
+      <p class="modal-hint">Игроки будут голосовать за сервер каждый день ради приза. По завершении бот сам выберет случайного победителя.</p>
+      <div class="sub-label">Что разыгрываем?</div>
+      <input id="gwPrizeInput" class="field" type="text" maxlength="70" placeholder="Например: VIP Gold на 30 дней" style="margin-bottom:12px;" />
+      <div class="sub-label">Длительность</div>
+      <div id="gwDaysGroup" class="grid-3" style="margin-bottom:14px;">
+        <button class="btn btn-topic" data-days="3" onclick="selectGwDays(this, 3)">3 дня</button>
+        <button class="btn btn-topic active" data-days="7" onclick="selectGwDays(this, 7)">7 дней</button>
+        <button class="btn btn-topic" data-days="14" onclick="selectGwDays(this, 14)">14 дней</button>
+      </div>
+      <button id="gwSubmitBtn" class="btn btn-primary" style="width:100%;" onclick="submitGiveaway()">🎉 Запустить розыгрыш</button>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ПАРОЛИ RCON / FTP / MYSQL -->
+  <div id="secretsModal" class="modal-bg" onclick="if(event.target===this) closeModal('secretsModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>🔐 Доступы сервера (AES)</span>
+        <button class="btn btn-sm" onclick="closeModal('secretsModal')">✖</button>
+      </div>
+      <p class="modal-hint">Пароли шифруются (Fernet AES) и никогда не передаются обратно в интерфейс.</p>
+
+      <div class="subtabs subtabs-3" style="margin-bottom:12px;">
+        <button id="secTabRcon" class="subtab active" onclick="switchSecretTab('rcon')">RCON</button>
+        <button id="secTabFtp" class="subtab" onclick="switchSecretTab('ftp')">FTP</button>
+        <button id="secTabMysql" class="subtab" onclick="switchSecretTab('mysql')">MySQL</button>
+      </div>
+
+      <div id="secFormRcon">
+        <div class="sub-label">RCON-пароль</div>
+        <input id="secRconPass" class="field" type="password" placeholder="Введите rcon_password" style="margin-bottom:12px;" />
+        <button class="btn btn-primary" style="width:100%;" onclick="saveSecret('rcon')">Сохранить RCON</button>
+      </div>
+
+      <div id="secFormFtp" class="hidden">
+        <div class="grid-2" style="margin-bottom:8px;">
+          <input id="secFtpHost" class="field" type="text" placeholder="Host (IP / домен)" />
+          <input id="secFtpPort" class="field" type="number" value="21" placeholder="Порт (21)" />
+        </div>
+        <div class="grid-2" style="margin-bottom:8px;">
+          <input id="secFtpUser" class="field" type="text" placeholder="Логин FTP" />
+          <input id="secFtpPass" class="field" type="password" placeholder="Пароль FTP" />
+        </div>
+        <input id="secFtpRoot" class="field" type="text" value="/cstrike" placeholder="Корневая папка (/cstrike)" style="margin-bottom:12px;" />
+        <button class="btn btn-primary" style="width:100%;" onclick="saveSecret('ftp')">Сохранить FTP</button>
+      </div>
+
+      <div id="secFormMysql" class="hidden">
+        <div class="grid-2" style="margin-bottom:8px;">
+          <input id="secMysqlHost" class="field" type="text" placeholder="Host MySQL" />
+          <input id="secMysqlPort" class="field" type="number" value="3306" placeholder="Порт (3306)" />
+        </div>
+        <div class="grid-2" style="margin-bottom:8px;">
+          <input id="secMysqlUser" class="field" type="text" placeholder="Пользователь БД" />
+          <input id="secMysqlPass" class="field" type="password" placeholder="Пароль БД" />
+        </div>
+        <input id="secMysqlDb" class="field" type="text" placeholder="Имя базы данных" style="margin-bottom:12px;" />
+        <button class="btn btn-primary" style="width:100%;" onclick="saveSecret('mysql')">Сохранить MySQL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: СМЕНА КАРТЫ -->
+  <div id="mapModal" class="modal-bg" onclick="if(event.target===this) closeModal('mapModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>🗺 Выберите карту (changelevel)</span>
+        <button class="btn btn-sm" onclick="closeModal('mapModal')">✖</button>
+      </div>
+      <div id="mapModalGrid" class="grid-2" style="margin-bottom:10px;"></div>
+      <div class="input-row">
+        <input id="customMapInput" class="field" type="text" placeholder="Своя карта (напр. de_dust2_2x2)" />
+        <button class="btn btn-primary" onclick="sendCustomMap()">Сменить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: РАДАР -->
+  <div id="radarModal" class="modal-bg" onclick="if(event.target===this) closeModal('radarModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>🔔 Радар онлайна и карты</span>
+        <button class="btn btn-sm" onclick="closeModal('radarModal')">✖</button>
+      </div>
+      <p class="modal-hint">Бот пришлёт уведомление с готовым <code>connect</code>, как только условие сработает.</p>
+      <div class="sub-label">По онлайну</div>
+      <div class="grid-3" style="margin-bottom:12px;">
+        <button class="btn btn-tac" onclick="addRadar('players', '8')">👥 8+ чел.</button>
+        <button class="btn btn-tac" onclick="addRadar('players', '12')">👥 12+ чел.</button>
+        <button class="btn btn-tac" onclick="addRadar('players', '16')">👥 16+ чел.</button>
+      </div>
+      <div class="sub-label">По карте</div>
+      <div class="grid-2" style="margin-bottom:8px;">
+        <button class="btn btn-tac" onclick="addRadar('map', 'de_dust2')">🗺 de_dust2</button>
+        <button class="btn btn-tac" onclick="addRadar('map', 'de_inferno')">🗺 de_inferno</button>
+      </div>
+      <div class="input-row" style="margin-bottom:14px;">
+        <input id="radarCustomMap" class="field" type="text" placeholder="Своя карта (напр. de_mirage)" />
+        <button class="btn btn-cyan" onclick="addCustomRadarMap()">Ставить</button>
+      </div>
+      <div class="sub-label">Активные радары на этом сервере</div>
+      <div id="serverRadarsBox"></div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ЗАЯВКА АДМИНУ -->
+  <div id="ticketModal" class="modal-bg" onclick="if(event.target===this) closeModal('ticketModal')">
+    <div class="modal">
+      <div class="section-title">
+        <span>✉️ Написать админу сервера</span>
+        <button class="btn btn-sm" onclick="closeModal('ticketModal')">✖</button>
+      </div>
+      <p class="modal-hint">Заявка уйдёт владельцу и помощникам. Ответ придёт в чат с ботом.</p>
+      <div id="ticketTopics" class="grid-2" style="margin-bottom:10px;">
+        <button class="btn btn-topic active" data-topic="unban" onclick="selectTopic(this)">🔓 Разбан</button>
+        <button class="btn btn-topic" data-topic="rep" onclick="selectTopic(this)">🚨 Жалоба</button>
+        <button class="btn btn-topic" data-topic="adm" onclick="selectTopic(this)">🛡 В админы</button>
+        <button class="btn btn-topic" data-topic="prize" onclick="selectTopic(this)">🎁 Приз VIP</button>
+      </div>
+      <textarea id="ticketText" class="field textarea" rows="4" placeholder="Укажите ваш ник / SteamID и подробно опишите ситуацию..."></textarea>
+      <button id="ticketSendBtn" class="btn btn-primary" style="width:100%; margin-top:10px;" onclick="submitTicket()">Отправить обращение</button>
+    </div>
+  </div>
+
+  <nav class="bottom-nav">
+    <button class="nav-item active" data-view="catalog" onclick="switchNav('catalog')">
+      <span class="ico">🎯</span><span>Каталог</span>
+    </button>
+    <button class="nav-item" data-view="favs" onclick="switchNav('favs')">
+      <span class="ico">⭐</span><span>Избр.</span>
+    </button>
+    <button class="nav-item" data-view="my" onclick="switchNav('my')">
+      <span class="ico">🖥</span><span>Серверы</span>
+    </button>
+    <button class="nav-item" data-view="tools" onclick="switchNav('tools')">
+      <span class="ico">🛠</span><span>Утилиты</span>
+    </button>
+    <button class="nav-item" data-view="profile" onclick="switchNav('profile')">
+      <span class="ico">👤</span><span>Профиль</span>
+    </button>
+  </nav>
+
+  <script src="/static/app.js?v=8"></script>
+</body>
+</html>
